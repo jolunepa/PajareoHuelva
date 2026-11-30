@@ -33,6 +33,9 @@ if(!S)S={friends:mk(FR),sights:mk(SI)};
 S.friends=mk(FR);if(!S.seen)S.seen=[];
 const keep=()=>{try{localStorage.setItem("ph",JSON.stringify(S))}catch(e){}};
 let tab="home",q="",LIB=[];const URLS={};
+(function(){const nat=window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform();if(nat)return;let cur=tab;try{history.replaceState({t:"home"},"")}catch(e){}
+ window.__hist=()=>{if(tab!==cur){cur=tab;try{history.pushState({t:tab},"")}catch(e){}}};
+ addEventListener("popstate",e=>{const t=(e.state&&e.state.t)||"home";cur=t;tab=t;q="";render();window.scrollTo(0,0)})})();
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const safe=u=>{u=String(u||"").trim();if(!u)return"";if(!/^https?:\/\//i.test(u))u="https://"+u;try{return new URL(u).href}catch(e){return""}};
@@ -40,7 +43,7 @@ const corto=u=>{try{const x=new URL(u);const h=x.hostname.replace("www.","");con
 window.go=u=>window.open(u,"_blank");
 window.add=(k,f)=>{const o={};for(const el of f.querySelectorAll("[name]"))o[el.name]=el.value.trim();if(!o.name)return;S[k].push(o);keep();render()};
 window.rm=(k,i)=>{if(confirm("¿Borrar?")){S[k].splice(i,1);keep();render()}};
-function render(){navAplica();if(tab!=="home")ORD=false;
+function render(){if(window.__hist)__hist();navAplica();if(tab!=="home")ORD=false;
   const cur=TABS.find(t=>t[0]===tab);
   $("#ttl").textContent=cur?cur[2]:"Pajareo Huelva";
   const CP=tab.startsWith("m:")?catPage(tab.slice(2)):null;if(CP)$("#ttl").textContent=CP.t;$("#m").innerHTML=CP?CP.h:cur?({amigos,aves,reconocer,foto,quiz,creditos,calendario,telefonos,vistas,tiempo,mareas,sitios,huellas,serpientes,brujula,ebird,equipo,parejas,rutas})[tab]():home();if(tab!=="ebird"&&EB&&EB.map){EB.map.remove();EB.map=null}if(RT.map){try{RT.map.remove()}catch(e){}RT.map=null;RT.line=null;RT.dot=null}if(tab!=="rutas")RT.view=null;else rtMapa();if(tab!=="brujula")brStop();else{brStart();brUp()}if(tab!=="reconocer"&&R.on)detenerR();if(tab==="quiz"&&Q.play){Q.play=false;const a=document.getElementById("qa");if(a)a.play().catch(()=>{})}
