@@ -1,1 +1,104 @@
+name: Web iPhone
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Descargar fotos libres de serpientes
+        continue-on-error: true
+        run: node scripts/fotos-serpientes.js
+      - name: Copiar el mapa Leaflet (libreria libre BSD-2)
+        run: |
+          T=$(mktemp -d)
+          (cd "$T" && npm pack leaflet@1.9.4 --silent && tar xzf leaflet-1.9.4.tgz)
+          mkdir -p www/js/leaflet/images
+          cp "$T/package/dist/leaflet.js" "$T/package/dist/leaflet.css" www/js/leaflet/
+          cp "$T"/package/dist/images/layers*.png www/js/leaflet/images/
+          cp "$T/package/LICENSE" www/js/leaflet/LICENSE.txt
+          ls -la www/js/leaflet
+      - name: Descargar modelo de reconocimiento BirdNET
+        run: |
+          SHA=6ab67ac09fa64d98858b90f14318229aca9bb7dc
+          B="https://raw.githubusercontent.com/birdnet-team/real-time-pwa/$SHA/public"
+          M=www/models/birdnet
+          mkdir -p www/js $M/labels $M/area-model
+          get() { curl -fsSL --retry 3 "$1" -o "$2"; }
+          get "$B/js/birdnet-worker.js" www/js/birdnet-worker.js
+          get "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" www/js/tf.min.js
+          get "$B/models/birdnet/model.json" $M/model.json
+          for i in $(seq 1 13); do get "$B/models/birdnet/group1-shard${i}of13.bin" "$M/group1-shard${i}of13.bin"; done
+          get "$B/models/birdnet/area-model/model.json" $M/area-model/model.json
+          get "$B/models/birdnet/area-model/group1-shard1of2.bin" $M/area-model/group1-shard1of2.bin
+          get "$B/models/birdnet/area-model/group1-shard2of2.bin" $M/area-model/group1-shard2of2.bin
+          get "$B/models/birdnet/labels/en_us.txt" $M/labels/en_us.txt
+          get "$B/models/birdnet/labels/es.txt" $M/labels/es.txt
+          du -sh www/models www/js
+      - name: Descargar modelo de fotos (WingCLIP / WingDex)
+        run: |
+          SHA=0aa0f130f5f21aef713f34ac34c9e3a11d640e08
+          W="https://raw.githubusercontent.com/jlian/wingdex/$SHA"
+          F=www/models/foto
+          mkdir -p $F
+          get() { curl -fsSL --retry 3 "$1" -o "$2"; }
+          get "$W/public/models/wingclip_visual_int8.onnx" $F/wingclip_visual_int8.onnx
+          get "$W/public/models/wingclip_visual_int8.data" $F/wingclip_visual_int8.data
+          get "$W/public/models/text_classifier_int8.bin" $F/text_classifier_int8.bin
+          get "$W/public/priors/occurrence.d0abc168.bin.gz" $F/occurrence.dat
+          get "$W/src/lib/taxonomy.json" /tmp/taxonomy.json
+          node -e '
+          const fs=require("fs");const tax=JSON.parse(fs.readFileSync("/tmp/taxonomy.json","utf8"));
+          const es={};for(const l of fs.readFileSync("www/models/birdnet/labels/es.txt","utf8").split("\n")){const i=l.indexOf("_");if(i>0)es[l.slice(0,i).trim()]=l.slice(i+1).trim()}
+          const o=tax.map(t=>[t[0],t[1],es[t[1]]||""]);
+          fs.writeFileSync("www/models/foto/taxo.json",JSON.stringify(o));console.log("especies",o.length)'
+          ls -la $F
+      - run: npm install
+      - name: Copiar motor ONNX
+        run: |
+          D=node_modules/onnxruntime-web/dist
+          cp $D/ort.wasm.min.js www/js/ort.wasm.min.js
+          cp $D/ort-wasm-simd-threaded.mjs www/js/ort-simd.js
+          cp $D/ort-wasm-simd-threaded.wasm www/js/ort-simd.wasm
+          ls -la www/js
+      - name: Adaptar la app para iPhone
+        run: |
+          python3 - <<'PY'
+          p="www/index.html"
+          s=open(p,encoding="utf-8").read()
+          s=s.replace("__VERSION__","iphone").replace("__BUILD__","_web")
+          s=s.replace("<title>Pajareo Huelva</title>",'<title>Pajareo Huelva iPhone</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Pajareo iPhone"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#2e8b3d">',1)
+          s=s.replace('const verTxt=()=>VER.charAt(0)==="_"?"pruebas":"v."+VER.slice(1);','const verTxt=()=>"iPhone";',1)
+          s=s.replace('toast("Versión de pruebas: no se puede comprobar")','toast("En el iPhone la app se actualiza sola")',1)
+          s=s.replace('Pulsa Iniciar y puedes bloquear la pantalla o usar otras apps: mientras graba verás un aviso en la barra de notificaciones. Necesita la ubicación del móvil activada y, si te lo pide, el permiso "Permitir siempre".','Pulsa Iniciar y deja la app abierta con la pantalla encendida: en el iPhone no se puede grabar con la pantalla bloqueada. Necesita la ubicación activada para esta web.',1)
+          s=s.replace("</body>",'<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script></body>',1)
+          open(p,"w",encoding="utf-8").write(s)
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: www
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - id: dep
+        uses: actions/deploy-pages@v4
